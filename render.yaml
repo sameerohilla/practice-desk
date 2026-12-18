@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: practice-desk
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DESK_DB
+        value: /data/desk.sqlite3
+      - key: DESK_SECURE_COOKIES
+        value: '1'
+      - key: DESK_WORKERS
+        value: '1'
+      - key: DESK_DEMO_DAILY_PACKS
+        value: '16'
