@@ -6,7 +6,7 @@ import time
 from collections import OrderedDict
 from threading import Lock
 
-VERSION = "lexical-2"
+VERSION = "lexical-3"
 CACHE_SIZE = 256
 CACHE_TTL = 300
 NO_ANSWER = "Not found in the indexed documents."
@@ -130,6 +130,39 @@ def ready_docs(connection, workspace, document_id):
         WHERE workspace_id=? AND status='ready' AND (? IS NULL OR id=?)
         ORDER BY created,id
     """, (workspace, document_id, document_id))
+
+
+def credit_reference(connection, workspace, document_id, question):
+    keywords = terms(question)
+    if not {"credit", "note"} <= keywords or not keywords & {
+        "reference", "references", "original", "linked", "link", "tied", "amends"
+    }:
+        return None
+    named_id = re.findall(r"\b[A-Z][A-Z0-9]*(?:[-/][A-Z0-9]+)+\b", question, flags=re.I)
+    identifiers = {normalize(item) for item in named_id}
+    notes, invoices = [], {}
+    for doc in ready_docs(connection, workspace, document_id):
+        data = json.loads(doc["output"])["structured"]
+        number = data["fields"].get("invoice_number")
+        if number is None:
+            continue
+        if data["type"] == "invoice":
+            invoices.setdefault(normalize(number["value"]), []).append((doc["name"], number))
+        elif data["type"] == "credit_note":
+            reference = data["fields"].get("original_invoice")
+            if reference and (not identifiers or identifiers & {normalize(number["value"]), normalize(reference["value"])}):
+                notes.append((doc["name"], number, reference))
+    answers, citations = [], []
+    for name, number, reference in notes[:4]:
+        ref = add(citations, structured_citation(connection, workspace, name, reference["source"]))
+        answer = f"Credit note **{number['value']}** references original invoice **{reference['value']}** {ref}."
+        original = invoices.get(normalize(reference["value"]), [])
+        if len(original) == 1:
+            invoice_name, invoice_number = original[0]
+            bill = add(citations, structured_citation(connection, workspace, invoice_name, invoice_number["source"]))
+            answer += f" The original invoice separately displays the same invoice number {bill}."
+        answers.append(answer)
+    return {"answer": "\n\n".join(answers) if answers else NO_ANSWER, "citations": citations}
 
 
 PRODUCTS = {
@@ -332,7 +365,9 @@ def ask(connection, scope, question, document_id):
     cached = lookup_cache(key)
     if cached is not None:
         return cached | {"cache": "hit"}
-    result = supplier_answer(connection, workspace, document_id, question)
+    result = credit_reference(connection, workspace, document_id, question)
+    if result is None:
+        result = supplier_answer(connection, workspace, document_id, question)
     if result is None:
         ranked = rank(connection, workspace, document_id, question)
         result = deadline_answer(connection, workspace, document_id, question, ranked)

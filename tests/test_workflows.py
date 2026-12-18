@@ -194,6 +194,13 @@ def test_dense_rows_credit_reference_and_mixed_scan(samples):
     note = export(owner, meridian, credit)["structured"]
     assert note["fields"]["original_invoice"]["value"] == "RM-071"
     assert note["fields"]["total"]["value"].startswith("-")
+    query = "Which invoice does credit note CN-RM-071 reference?"
+    credit_answer = question(owner, meridian, query)
+    invoice = named(owner, meridian, "01_steel_distributor_invoice.pdf")
+    assert "**RM-071**" in credit_answer["answer"]
+    assert {item["document_id"] for item in credit_answer["citations"]} == {credit, invoice}
+    filtered_credit = question(owner, meridian, query, credit)
+    assert {item["document_id"] for item in filtered_credit["citations"]} == {credit}
     output = export(other, cedar, mixed)
     assert [page["method"] for page in output["pages"]] == ["text", "ocr"]
     assert any("Do not invoice yet" in item["text"] for item in output["structured"]["annotations"])
